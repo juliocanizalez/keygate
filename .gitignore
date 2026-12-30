@@ -1,0 +1,4 @@
+/target
+/keygate.toml
+*.log
+.env
