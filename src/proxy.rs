@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, Version, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt};
 use http_body::{Frame, SizeHint};
@@ -157,6 +157,7 @@ impl Gateway {
         }
 
         let mut headers = parts.headers;
+        let declared_length = headers.contains_key(header::CONTENT_LENGTH);
         strip_hop_by_hop(&mut headers);
         for name in NOT_FORWARDED {
             headers.remove(name);
@@ -170,7 +171,11 @@ impl Gateway {
 
         let (progress, watched) = watch::channel(Side::Upstream);
         let mut outgoing = self.http.request(parts.method, url);
-        if !body.is_end_stream() {
+        if body.is_end_stream() {
+            if declared_length {
+                headers.insert(header::CONTENT_LENGTH, 0.into());
+            }
+        } else {
             if let Some(length) = body.size_hint().exact() {
                 headers.insert(header::CONTENT_LENGTH, length.into());
             }
@@ -233,6 +238,7 @@ pub async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Re
             exchange.client.stats.latency(exchange.started.elapsed());
             exchange.respond(upstream.status());
             let (mut parts, body) = axum::http::Response::from(upstream).into_parts();
+            parts.version = Version::HTTP_11;
             strip_hop_by_hop(&mut parts.headers);
             parts.headers.remove(header::SET_COOKIE);
             parts.headers.insert(REQUEST_ID, request_id);

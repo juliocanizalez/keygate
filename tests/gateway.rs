@@ -346,6 +346,36 @@ async fn forwards_an_encoded_slash_that_stays_inside_the_base_path() {
 }
 
 #[tokio::test]
+async fn keeps_the_declared_length_of_an_empty_body() {
+    let gateway = gateway(&echoing().await, Settings::default()).await;
+    let posted = exchange(gateway.address, "POST /", "content-length: 0\r\n").await;
+    assert!(posted.contains("\"content-length\":\"0\""), "{posted}");
+    let fetched = exchange(gateway.address, "GET /", "").await;
+    assert!(!fetched.contains("\"content-length\""), "{fetched}");
+}
+
+#[tokio::test]
+async fn answers_in_http_1_1_when_the_upstream_speaks_http_1_0() {
+    let (listener, address) = bind().await;
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 1024];
+        assert!(stream.read(&mut request).await.unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.0 200 OK\r\n\r\nhello")
+            .await
+            .unwrap();
+    });
+    let gateway = gateway(&format!("http://{address}"), Settings::default()).await;
+    let response = exchange(gateway.address, "GET /", "").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains("transfer-encoding: chunked"),
+        "{response}"
+    );
+}
+
+#[tokio::test]
 async fn rejects_paths_that_escape_the_upstream_base_path() {
     let calls = Arc::new(AtomicUsize::new(0));
     let base = format!("{}/v1", upstream(counting(calls.clone())).await);
