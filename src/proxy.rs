@@ -135,7 +135,14 @@ impl Gateway {
             return None;
         }
         let url = Url::parse(&format!("{}{path}", self.base)).ok()?;
-        url.path().starts_with(&self.base_path).then_some(url)
+        let decoded = url
+            .path()
+            .to_ascii_lowercase()
+            .replace("%2e", ".")
+            .replace("%2f", "/")
+            .replace("%5c", "/");
+        let climbs = decoded.split('/').any(|segment| segment == "..");
+        (url.path().starts_with(&self.base_path) && !climbs).then_some(url)
     }
 
     async fn forward(

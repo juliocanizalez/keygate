@@ -187,6 +187,17 @@ fn chunks<T: Send + 'static>(
     })
 }
 
+async fn exchange(address: SocketAddr, line: &str, rest: &str) -> String {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "{line} HTTP/1.1\r\nhost: gateway\r\nauthorization: Bearer {ALICE}\r\nconnection: close\r\n{rest}\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    within(stream.read_to_string(&mut response)).await.unwrap();
+    response
+}
+
 async fn controlled() -> (String, mpsc::Receiver<mpsc::Sender<String>>) {
     let (report, requests) = mpsc::channel(16);
     let app = Router::new().fallback(move || {
@@ -327,18 +338,27 @@ async fn forwards_method_path_query_and_body_under_the_base_path() {
 }
 
 #[tokio::test]
+async fn forwards_an_encoded_slash_that_stays_inside_the_base_path() {
+    let base = format!("{}/v1", echoing().await);
+    let gateway = gateway(&base, Settings::default()).await;
+    let seen = json(gateway.get("/files/a%2Fb..c", ALICE).await).await;
+    assert_eq!(seen["uri"], "/v1/files/a%2Fb..c");
+}
+
+#[tokio::test]
 async fn rejects_paths_that_escape_the_upstream_base_path() {
     let calls = Arc::new(AtomicUsize::new(0));
     let base = format!("{}/v1", upstream(counting(calls.clone())).await);
     let gateway = gateway(&base, Settings::default()).await;
-    for path in ["/../admin", "/%2e%2e/admin", "/a/../../admin"] {
-        let mut stream = TcpStream::connect(gateway.address).await.unwrap();
-        let request = format!(
-            "GET {path} HTTP/1.1\r\nhost: gateway\r\nauthorization: Bearer {ALICE}\r\nconnection: close\r\n\r\n"
-        );
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut response = String::new();
-        within(stream.read_to_string(&mut response)).await.unwrap();
+    for path in [
+        "/../admin",
+        "/%2e%2e/admin",
+        "/a/../../admin",
+        "/..%2fadmin",
+        "/%2E%2E%2F%2E%2E%2Fadmin",
+        "/a%5c..%5c..%5cadmin",
+    ] {
+        let response = exchange(gateway.address, &format!("GET {path}"), "").await;
         assert!(response.starts_with("HTTP/1.1 400"), "{path}: {response}");
     }
     assert_eq!(calls.load(SeqCst), 0);
