@@ -39,21 +39,23 @@ data: client key visible upstream: false
 data: done
 ```
 
-The example client has `burst = 3`, so two more requests are allowed and the next is told to wait:
+The example client has `burst = 3` and gets one token back every six seconds. Wait that long so the bucket is
+full again, then send four requests at once (`HEAD`, so the loop does not sit through the mock's stream):
 
 ```console
-$ for i in 1 2 3; do curl -s -o /dev/null -D - http://127.0.0.1:8080/v1/models -H "x-api-key: $KEY" | grep -iE '^(HTTP|retry-after)'; done
+$ for i in 1 2 3 4; do curl -sI http://127.0.0.1:8080/v1/models -H "x-api-key: $KEY" | grep -iE '^(HTTP|retry-after)'; done
+HTTP/1.1 200 OK
 HTTP/1.1 200 OK
 HTTP/1.1 200 OK
 HTTP/1.1 429 Too Many Requests
-retry-after: 2
+retry-after: 6
 ```
 
 Metrics are served on a separate address, loopback by default:
 
 ```console
 $ curl -s http://127.0.0.1:9090/metrics | grep -E '^keygate_(requests_total.*2xx|rejected_total|in_flight)'
-keygate_requests_total{client="demo",status="2xx"} 3
+keygate_requests_total{client="demo",status="2xx"} 4
 keygate_rejected_total{client="demo",reason="rate"} 1
 keygate_rejected_total{client="demo",reason="concurrency"} 0
 keygate_in_flight{client="demo"} 0
@@ -62,7 +64,7 @@ keygate_in_flight{client="demo"} 0
 Each admitted request produces one JSON log line when it ends:
 
 ```json
-{"timestamp":"2026-12-30T20:12:04.118656Z","level":"INFO","event":"request","request_id":"1","client":"demo","method":"POST","path":"/v1/chat","status":200,"outcome":"complete","duration_ms":1505}
+{"timestamp":"2026-12-30T20:12:04.118656Z","level":"INFO","event":"request","request_id":"1","client":"demo","method":"POST","path":"/v1/chat","status":200,"outcome":"complete","duration_ms":1506}
 ```
 
 ### Commands
@@ -103,7 +105,7 @@ the base URL and the key.
 
 | Status | When |
 | --- | --- |
-| 400 | The path would escape the upstream base path. |
+| 400 | The path would escape the upstream base path, including through `%2F` or `%5C`. |
 | 401 | Missing or unknown key. |
 | 408 | The client stopped sending its request body. |
 | 413 | The request body is over the limit. |
@@ -115,14 +117,16 @@ Everything else, including upstream errors and redirects, is passed through unch
 
 ### Docker
 
-The image is distroless and runs as a non-root user. Set `listen = "0.0.0.0:8080"` in the config, then:
+The image is distroless and runs as a non-root user. Set `listen = "0.0.0.0:8080"` in the config and point
+`upstream.url` at an address the container can reach, then:
 
 ```sh
 docker build -t keygate .
 docker run --rm -p 8080:8080 -e UPSTREAM_API_KEY -v "$PWD/keygate.toml:/etc/keygate/keygate.toml:ro" keygate
 ```
 
-Tagged releases attach Linux and macOS tarballs for x86_64 and arm64, each with a `.sha256` file.
+Tagged releases attach Linux and macOS tarballs for x86_64 and arm64, each with a `.sha256` file. The Linux
+binaries are built on Ubuntu 24.04 and may not start on distributions with an older glibc.
 
 ## Architecture
 
@@ -171,7 +175,7 @@ cargo clippy --all-targets --locked -- -D warnings
 Unit tests cover bucket arithmetic with a controlled clock, config rejection cases and metric output.
 Integration tests run the gateway against mock upstreams on ephemeral ports: denial without reaching the
 upstream, header rewriting, both directions of streaming observed chunk by chunk, slot release, upstream
-cancellation when the client leaves, size limits, each timeout and shutdown. CLI tests cover key generation,
+cancellation when the client leaves, size limits, the idle timeouts and shutdown. CLI tests cover key generation,
 startup failure without leaking the credential and SIGTERM.
 
 ## Known limits
