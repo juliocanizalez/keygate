@@ -75,8 +75,8 @@ Each admitted request produces one JSON log line when it ends:
 
 ### Configuration
 
-[keygate.example.toml](keygate.example.toml) shows every setting except the `[[client]]` repeats. Unknown
-fields are rejected.
+[keygate.example.toml](keygate.example.toml) shows every setting. Repeat `[[client]]` once per client.
+Unknown fields are rejected.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -178,6 +178,7 @@ startup failure without leaking the credential and SIGTERM.
 
 - No TLS on the listener, and no connection cap or header read timeout. Put it behind a reverse proxy or
   load balancer rather than directly on the internet.
+- An `http` upstream URL sends the credential in clear text. Use it only on a network you trust.
 - Limits are per process. Two replicas allow about twice the traffic, and a restart refills every bucket.
 - Limits count requests, not tokens or cost.
 - Adding or revoking a client needs a restart.
